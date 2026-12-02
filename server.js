@@ -3,7 +3,8 @@ const express = require('express');
 
 const app = express();
 app.use(express.json());
-app.use(express.static('static'));
+const path = require('path');
+
 app.set('port',6001);
 
 //configure cors
@@ -28,6 +29,16 @@ async function startServer() {
         await client.connect();
         console.log('connected successfully to MongoDB');
         db = client.db('webstore'); //table name
+        //logger middleware
+        app.use((req, res, next) => { 
+            console.log(`[${new Date().toLocaleString()}] ${req.method} ${req.originalUrl}`);
+            next();
+        });
+        app.use(express.static(path.join(__dirname, 'static')));
+        // only reached if the file was NOT found in the static folder
+        app.use('/images', (req, res) => {
+            res.status(404).send('Image not found');
+        });
 
         //start root path
         app.get('/',(req,res) => {
@@ -43,6 +54,58 @@ async function startServer() {
                 next(err);
             }
         });
+        //retrieve teacher records
+        app.get('/teachers', async (req, res, next) => {
+            try {
+                const teachers = await db.collection('teachers').find({}).toArray();
+                res.json(teachers);
+            } catch (err) {
+                next(err);
+            }
+        });
+        app.get('/teachers/:id/lessons', async (req, res, next) => {
+            try {
+                if (!ObjectId.isValid(req.params.id)) {
+                    return res.status(400).json({ error: 'Invalid teacher id' });
+                }
+
+                // find the teacher
+                const teacher = await db.collection('teachers').findOne({ _id: new ObjectId(req.params.id) });
+                if (!teacher) {
+                    return res.status(404).json({ error: 'Teacher not found' });
+                }
+
+                // find every lesson of selected teacher
+                const lessonIds = Array.isArray(teacher.lessons) ? teacher.lessons : [];   
+                const lessons = await db.collection('lessons').find({ id: { $in: lessonIds } }).toArray();
+
+                res.json(lessons);
+            } catch (err) {
+                next(err);
+            }
+        });
+        app.get('/search', async (req, res, next) => {
+            try {
+                let lessons = await db.collection('lessons').find({}).toArray();
+
+                // a teacher is selected in the dropdown, keep only their lessons
+                if (ObjectId.isValid(req.query.teacher)) {
+                    const teacher = await db.collection('teachers').findOne({ _id: new ObjectId(req.query.teacher) });
+                    lessons = lessons.filter(lesson => teacher.lessons.includes(lesson.id));
+                }
+
+                const words = (req.query.q || '').toLowerCase().split(/\s+/).filter(Boolean);
+
+                res.json(lessons.filter(lesson => {
+                    const text = [lesson.title, lesson.location,lesson.lecturer, lesson.price, '€' + lesson.price, lesson.availableInventory]
+                        .join(' ').toLowerCase();
+                    return words.every(word => text.includes(word));
+                }));
+            } catch (err) {
+            next(err);
+            }
+        });
+
         //insert new object
         app.post('/orders',async (req,res,next) => {
             try {
@@ -66,6 +129,37 @@ async function startServer() {
                     { $set: req.body}
                 );
                 res.send(result.matchedCount === 1 ? { msg: 'success'} : { msg: 'error'});
+            } catch (err) {
+                next(err);
+            }
+        });
+
+        // GET /enrolment/:lessonid : how many spaces have already been bought for one lesson
+        // Uses the internal lesson id (e.g. 1001)
+        app.get('/enrolment/:lessonid', async (req, res, next) => {
+            try {
+                const lessonId = Number(req.params.lessonid);
+
+                // the lesson must exist
+                const lesson = await db.collection('lessons').findOne({ id: lessonId });
+                if (!lesson) {
+                    return res.status(404).json({ error: 'Lesson not found' });
+                }
+
+                // all orders that contain this lesson
+                const orders = await db.collection('orders').find({ 'lessons.lessonId': lessonId }).toArray();
+
+                // add up the spaces bought for this lesson in each order
+                let enrolment = 0;
+                orders.forEach(order => {
+                    order.lessons.forEach(item => {
+                        if (item.lessonId === lessonId) {
+                            enrolment += item.spaces;
+                        }
+                    });
+                });
+
+                res.json({ lessonId: lessonId, title: lesson.title, enrolment: enrolment });
             } catch (err) {
                 next(err);
             }
