@@ -6,8 +6,6 @@ const app = express();
 app.use(express.json());
 const path = require('path');
 
-app.set('port',6001);
-
 //configure cors
 app.use((req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
