@@ -1,3 +1,4 @@
+require('dotenv').config(); //env use
 const { MongoClient, ObjectId } = require('mongodb');
 const express = require('express');
 
@@ -19,8 +20,11 @@ app.use((req, res, next) => {
     }
     next();
 });
+const uri = process.env.MONGO_URI;
 
-const uri = 'mongodb+srv://adrea18856_db_user:slimpitu2007@cluster0.vehldun.mongodb.net/'
+if (!uri) {
+    throw new Error('MONGO_URI is missing from environment variables');
+}
 
 const client = new MongoClient(uri);
 let db;
@@ -31,7 +35,7 @@ async function startServer() {
         db = client.db('webstore'); //table name
         //logger middleware
         app.use((req, res, next) => { 
-            console.log(`[${new Date().toLocaleString()}] ${req.method} ${req.originalUrl}`);
+            console.log(`[${new Date().toLocaleString()}] In comes a ${req.method} to ${req.originalUrl}`);
             next();
         });
         app.use(express.static(path.join(__dirname, 'static')));
